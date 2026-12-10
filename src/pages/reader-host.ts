@@ -99,6 +99,7 @@ type CommentsBulkAction = 'expand_all' | 'collapse_all' | 'reset_view';
 
 let currentPost: RedditPostPayload | null = null;
 let currentComments: CommentNode[] = [];
+let commentsProjectionDirty = false;
 let commentsGraph: CommentGraphState = createEmptyCommentGraphState();
 let commentsRenderer: CommentsRenderer<CommentNode, RenderTreeSettings> | null = null;
 let commentsVisible = true;
@@ -139,10 +140,15 @@ let deepLoadState: {
 function syncCommentsStateFromGraph(updateProjection = true): void {
     if (updateProjection) {
         currentComments = projectRootsFromGraph(commentsGraph);
+        commentsProjectionDirty = false;
     }
     currentRootMoreChildrenIds = [...commentsGraph.rootMoreChildrenIds];
     currentHasMoreMarker = commentsGraph.hasMoreMarker;
     currentCommentsHasMore = commentsGraph.hasMore;
+}
+
+function ensureCommentsProjection(): void {
+    if (commentsProjectionDirty) syncCommentsStateFromGraph(true);
 }
 
 function resetCommentsGraphState(): void {
@@ -1078,6 +1084,7 @@ export function initActions() {
         setBusy(copyPostCommentsBtn, true);
         try {
             const limit = getCommentsLimit();
+            ensureCommentsProjection();
             const markdown = buildPostAndCommentsMarkdown(currentPost, currentComments, limit);
             await copyToClipboard(markdown);
             showToast('Copied!', 'success');
@@ -1110,6 +1117,7 @@ export function initActions() {
         setBusy(downloadPostCommentsBtn, true);
         try {
             const limit = getCommentsLimit();
+            ensureCommentsProjection();
             const markdown = buildPostAndCommentsMarkdown(currentPost, currentComments, limit);
             const filename = buildMarkdownFilename(currentPost, true);
             downloadMarkdownFile(filename, markdown);
@@ -1323,6 +1331,8 @@ export function initCommentsUI() {
         }
         const statusEl = document.getElementById('comments-status');
         if (statusEl?.querySelector('.status--loading')) {
+            refreshCommentsHasMore();
+            ensureCommentsProjection();
             setCommentsStatus(statusEl, 'success', formatCommentsLoadedMessage(countLoadedComments(currentComments)));
             updateCommentsFooter({ hasMore: currentCommentsHasMore, limit: getCommentsLimit(), permalink: currentPost?.permalink });
             rerenderComments();
@@ -1358,6 +1368,7 @@ export function initCommentsUI() {
 
     const bindBulkAction = (button: HTMLButtonElement | null, action: CommentsBulkAction) => {
         button?.addEventListener('click', () => {
+            ensureCommentsProjection();
             applyCommentsBulkAction(action, currentComments);
             if (!commentsVisible) return;
             rerenderComments();
@@ -2293,12 +2304,12 @@ function collectMorePlaceholdersForScope(scopeParentId: string | null): MorePlac
 
 function consumePlaceholderIdsForParent(parentId: string | null, consumedIds: string[]): void {
     consumeGraphPlaceholderIds(commentsGraph, parentId, consumedIds);
-    syncCommentsStateFromGraph(true);
+    commentsProjectionDirty = true;
 }
 
 function mergeMoreChildrenThings(things: any[], postId: string): CommentsMergeResult {
     const result = mergeMoreChildrenThingsIntoGraph(commentsGraph, things, postId, parseComment);
-    syncCommentsStateFromGraph(true);
+    commentsProjectionDirty = true;
     return result;
 }
 
@@ -2394,6 +2405,7 @@ async function loadMoreCommentsForScope(parentId: string | null): Promise<void> 
     }
     deepLoadState.truncated = deepLoadState.truncated || progress.truncated;
 
+    ensureCommentsProjection();
     const totalLoaded = countLoadedComments(currentComments);
     if (progress.nodesLoaded > 0) {
         const suffix = progress.truncated ? ' Reached safe load limit for this pass.' : '';
@@ -2417,6 +2429,7 @@ function rerenderComments(branchChange?: { id: string; toggle: HTMLButtonElement
     const statusEl = document.getElementById('comments-status') as HTMLElement | null;
     if (!listEl) return;
 
+    ensureCommentsProjection();
     const renderSeq = ++commentsRenderSeq;
     captureCommentFocus();
     const toggleRect = branchChange?.toggle.getBoundingClientRect();
@@ -3539,6 +3552,7 @@ function showToast(message: string, tone: 'info' | 'success' | 'error' = 'info')
 export const __test__ = {
     renderCommentsFixture(comments: CommentNode[]) {
         currentComments = comments;
+        commentsProjectionDirty = false;
         commentsRenderer = null;
         rerenderComments();
     },
