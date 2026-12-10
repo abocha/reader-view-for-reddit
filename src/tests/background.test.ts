@@ -157,6 +157,34 @@ describe('Background Script', () => {
             expect(browser.tabs.update).not.toHaveBeenCalled();
         });
 
+        it('reuses a URL payload across link opens, host reload and the toolbar', async () => {
+            const url = 'https://www.reddit.com/r/test/comments/cacheabc/test/';
+            vi.mocked(browser.storage.sync.get).mockResolvedValueOnce({ openMode: 'same-tab' });
+            vi.mocked(fetch).mockResolvedValueOnce({
+                ok: true,
+                status: 200,
+                text: async () => JSON.stringify({
+                    data: { children: [{ data: { id: 'cacheabc', title: 'Cached', permalink: '/r/test/comments/cacheabc/test/' } }] },
+                }),
+            } as Response);
+            vi.resetModules();
+            await import('../background/index');
+            const listener = vi.mocked(browser.runtime.onMessage.addListener).mock.calls.at(-1)![0] as (msg: unknown) => Promise<unknown>;
+            const background = await import('../background/index');
+
+            await background.openReaderViewForUrl(url);
+            await background.openReaderViewForUrl(url);
+            await listener({ type: 'HOST_PAYLOAD_REQUEST', traceId: 'cache-test', url });
+            await background.processTab({ id: 601, url } as Tabs.Tab);
+
+            expect(fetch).toHaveBeenCalledOnce();
+            expect(browser.scripting.executeScript).not.toHaveBeenCalled();
+            expect(browser.runtime.sendMessage).toHaveBeenCalledWith(expect.objectContaining({
+                type: 'HOST_PAYLOAD_READY', traceId: 'cache-test',
+            }));
+            expect(browser.tabs.update).toHaveBeenCalledWith(601, expect.objectContaining({ url: expect.stringContaining('#token=') }));
+        });
+
         it('extracts from a fallback tab that completed before the listener was installed', async () => {
             vi.mocked(browser.tabs.create)
                 .mockResolvedValueOnce({ id: 201 } as Tabs.Tab)

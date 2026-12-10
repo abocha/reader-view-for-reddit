@@ -48,6 +48,15 @@ async function storePayloadForTrace(
     return token;
 }
 
+function readPayloadForUrl(url: string, events: ReturnType<typeof perf.event>[]) {
+    const key = normalizeRedditPostCacheKey(url);
+    if (!key) return { key, payload: null };
+    const span = perf.span('extract_cache');
+    const payload = getCachedPayload(key) as RedditPostPayload | null;
+    events.push(span.startEvent, span.end({ hit: Boolean(payload) }));
+    return { key, payload };
+}
+
 export async function processTab(tab: Tabs.Tab) {
     if (!tab.id || !tab.url) {
         console.warn('[Reader Helper] processTab: invalid tab', tab);
@@ -78,23 +87,14 @@ export async function processTab(tab: Tabs.Tab) {
         }
 
         // 1) Extract payload (prefer background JSON fetch; fall back to executeScript).
-        let payload: any | null = null;
         let extractMethod: 'cache' | 'json' | 'executeScript' = 'json';
 
         const extractOverall = perf.span('extract');
         events.push(extractOverall.startEvent);
 
-        const cacheKey = normalizeRedditPostCacheKey(tab.url);
-        if (cacheKey) {
-            const cacheSpan = perf.span('extract_cache');
-            events.push(cacheSpan.startEvent);
-            const cached = getCachedPayload(cacheKey);
-            events.push(cacheSpan.end({ hit: Boolean(cached) }));
-            if (cached) {
-                payload = cached;
-                extractMethod = 'cache';
-            }
-        }
+        const { key: cacheKey, payload: cached } = readPayloadForUrl(tab.url, events);
+        let payload = cached;
+        if (payload) extractMethod = 'cache';
 
         if (!payload) {
             try {
@@ -259,12 +259,15 @@ async function reportPendingError(traceId: string, error: string): Promise<void>
 async function extractPayloadWithFallback(
     url: string,
     events: ReturnType<typeof perf.event>[]
-): Promise<{ payload: RedditPostPayload; method: 'json' | 'executeScript' }> {
+): Promise<{ payload: RedditPostPayload; method: 'cache' | 'json' | 'executeScript' }> {
+    const { key, payload: cached } = readPayloadForUrl(url, events);
+    if (cached) return { payload: cached, method: 'cache' };
     try {
         const jsonSpan = perf.span('extract_json');
         events.push(jsonSpan.startEvent);
         const fetched = await fetchRedditPostPayloadFromJson(url);
         events.push(jsonSpan.end({ ok: true, ...fetched.meta }));
+        if (key) setCachedPayload(key, fetched.payload);
         return { payload: fetched.payload, method: 'json' };
     } catch (err: any) {
         events.push(perf.event('extract_json:error', { error: err?.message || String(err) }));
@@ -272,6 +275,7 @@ async function extractPayloadWithFallback(
         events.push(execSpan.startEvent);
         const payload = await extractPayloadViaTempTab(url);
         events.push(execSpan.end({ ok: true }));
+        if (key) setCachedPayload(key, payload);
         return { payload, method: 'executeScript' };
     }
 }
