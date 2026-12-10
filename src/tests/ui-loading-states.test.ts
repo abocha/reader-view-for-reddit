@@ -551,13 +551,12 @@ describe('Loading states', () => {
 
         search.value = 'alpha';
         search.dispatchEvent(new Event('input'));
-        await new Promise(r => setTimeout(r, 0));
-        expect(status.textContent).toContain('Found 1 matching comment in 1 thread.');
+        expect(status.textContent).not.toContain('Found 1 matching comment');
+        await vi.waitFor(() => expect(status.textContent).toContain('Found 1 matching comment in 1 thread.'));
 
         search.value = '';
         search.dispatchEvent(new Event('input'));
-        await new Promise(r => setTimeout(r, 0));
-        expect(status.textContent).not.toContain('Found 1 matching comment');
+        await vi.waitFor(() => expect(status.textContent).not.toContain('Found 1 matching comment'));
         expect(status.textContent).not.toContain('No comments match');
         expect(status.textContent).toContain('Showing 1 comments.');
     });
@@ -610,13 +609,11 @@ describe('Loading states', () => {
 
         search.value = 'nope';
         search.dispatchEvent(new Event('input'));
-        await new Promise(r => setTimeout(r, 0));
-        expect(status.textContent).toContain('No comments match "nope".');
+        await vi.waitFor(() => expect(status.textContent).toContain('No comments match "nope".'));
 
         search.value = '';
         search.dispatchEvent(new Event('input'));
-        await new Promise(r => setTimeout(r, 0));
-        expect(status.textContent).not.toContain('No comments match');
+        await vi.waitFor(() => expect(status.textContent).not.toContain('No comments match'));
         expect(status.textContent).toContain('Showing 1 comments.');
     });
 
@@ -668,12 +665,14 @@ describe('Loading states', () => {
 
         search.value = 'alpha';
         search.dispatchEvent(new Event('input'));
-        await new Promise(r => setTimeout(r, 0));
-        expect(Array.from(listEl.querySelectorAll('mark.comment-search-hit')).some(node => node.textContent?.toLowerCase() === 'alpha')).toBe(true);
+        await vi.waitFor(() => expect(listEl.querySelector('mark.comment-search-hit')?.textContent).toBe('alpha'));
 
+        search.value = 'not a match';
+        search.dispatchEvent(new Event('input'));
         search.value = 'beta';
         search.dispatchEvent(new Event('input'));
-        await new Promise(r => setTimeout(r, 0));
+        expect(listEl.querySelector('mark.comment-search-hit')?.textContent).toBe('alpha');
+        await vi.waitFor(() => expect(listEl.querySelector('mark.comment-search-hit')?.textContent).toBe('beta'));
         const hits = Array.from(listEl.querySelectorAll('mark.comment-search-hit')).map(node => (node.textContent || '').toLowerCase());
         expect(hits).toContain('beta');
         expect(hits).not.toContain('alpha');

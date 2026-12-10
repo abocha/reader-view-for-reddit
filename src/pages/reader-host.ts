@@ -1307,11 +1307,21 @@ export function initCommentsUI() {
         depthVal.textContent = depthEl.value;
     }
 
+    let searchTimer: number | undefined;
+    let searchPendingOnShow = false;
+    const cancelPendingSearch = () => {
+        if (searchTimer === undefined) return;
+        window.clearTimeout(searchTimer);
+        searchTimer = undefined;
+    };
+
     toggleSwitch?.addEventListener('change', () => {
         commentsVisible = toggleSwitch.checked;
         persistCommentsPreference('visible', String(commentsVisible));
         setCommentsVisibility(commentsVisible);
         if (!commentsVisible) {
+            searchPendingOnShow = searchTimer !== undefined;
+            cancelPendingSearch();
             commentsLoadInterrupted = commentsAbort !== null;
             commentsAbort?.abort();
             commentsAbort = null;
@@ -1322,6 +1332,8 @@ export function initCommentsUI() {
             if (sortEl) sortEl.disabled = false;
             return;
         }
+        const updateSearch = searchPendingOnShow;
+        searchPendingOnShow = false;
         const currentKey = currentPost?.permalink
             ? normalizeCommentsCacheKey(currentPost.permalink, getCommentsSort(), getCommentsLimit())
             : null;
@@ -1335,6 +1347,8 @@ export function initCommentsUI() {
             ensureCommentsProjection();
             setCommentsStatus(statusEl, 'success', formatCommentsLoadedMessage(countLoadedComments(currentComments)));
             updateCommentsFooter({ hasMore: currentCommentsHasMore, limit: getCommentsLimit(), permalink: currentPost?.permalink });
+            rerenderComments();
+        } else if (updateSearch) {
             rerenderComments();
         }
     });
@@ -1363,7 +1377,11 @@ export function initCommentsUI() {
     smartModeEl?.addEventListener('change', onViewConfigChange);
     searchEl?.addEventListener('input', () => {
         if (!commentsVisible) return;
-        rerenderComments();
+        cancelPendingSearch();
+        searchTimer = window.setTimeout(() => {
+            searchTimer = undefined;
+            if (commentsVisible) rerenderComments();
+        }, 80);
     });
 
     const bindBulkAction = (button: HTMLButtonElement | null, action: CommentsBulkAction) => {
