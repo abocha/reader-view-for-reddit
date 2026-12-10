@@ -23,9 +23,11 @@ This repository uses in-repo documentation as the system of record.
 - **Settings (in Reader View)**
   - Theme, font, and alignment toggles.
   - Open mode: same tab vs new tab.
-- **Markdown Export**
-  - Copy post as Markdown, or post + comments as Markdown.
-  - Download post Markdown, or post + comments Markdown.
+- **Export**
+  - Copy the post or post + comments as Markdown.
+  - Choose Markdown (default), JSON, or CSV in the toolbar, then download the post or the post + comments.
+  - Markdown follows the current comment view. JSON and CSV include all currently loaded comments, even if hidden by search, depth, or collapsed branches. Neither loads more comments automatically.
+  - JSON preserves text and includes a versioned schema; CSV has one row per post/comment and protects spreadsheet cells from interpreted formulas. Both include comment IDs, parent IDs, depths, Unix timestamps in seconds (if known), and coverage metadata.
   - Comments export uses explicit structural fields (`id`, `p`, `x`, `d`) and ASCII tree connectors for human + agent readability.
 - **Comments**
   - Default limit is `100` (configurable up to `500`).

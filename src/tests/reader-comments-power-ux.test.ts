@@ -136,7 +136,7 @@ describe('markdown download actions', () => {
         }
     });
 
-    it('keeps post+comments markdown identical between copy and download paths', async () => {
+    it('downloads JSON and CSV from the toolbar without changing Markdown copy or default download', async () => {
         document.body.innerHTML = `
             <div id="reader-toolbar"></div>
             <main></main>
@@ -148,6 +148,7 @@ describe('markdown download actions', () => {
             <button id="copy-post-comments-md" type="button"></button>
             <button id="download-post-md" type="button"></button>
             <button id="download-post-comments-md" type="button"></button>
+            <select id="download-format"><option value="md">Markdown</option><option value="json">JSON</option><option value="csv">CSV</option></select>
             <select id="comments-limit"><option value="100" selected>100</option></select>
             <input id="comments-depth" value="2" />
             <input id="comments-smart-mode" type="checkbox" checked />
@@ -194,6 +195,35 @@ describe('markdown download actions', () => {
 
             expect(copied.length).toBeGreaterThan(0);
             expect(downloaded).toBe(copied);
+
+            const selector = document.querySelector<HTMLSelectElement>('#download-format')!;
+            const download = document.querySelector<HTMLButtonElement>('#download-post-comments-md')!;
+            const setFormat = (format: 'json' | 'csv') => {
+                selector.value = format;
+                selector.dispatchEvent(new Event('change'));
+            };
+            setFormat('json');
+            expect(download.getAttribute('aria-label')).toBe('Download post and comments as JSON');
+            download.click();
+            expect((clickSpy.mock.contexts.at(-1) as HTMLAnchorElement | undefined)?.download).toBe('parity-post-abc123-comments.json');
+            const json = (urlAny.createObjectURL as any).mock.calls.at(-1)?.[0] as Blob;
+            expect(json.type).toBe('application/json;charset=utf-8');
+            expect(JSON.parse(await json.text())).toMatchObject({
+                post: { title: 'Parity Post' },
+                comments: [],
+                coverage: { requestedLimit: 100, matchesCurrentSettings: false },
+            });
+
+            setFormat('csv');
+            (document.getElementById('download-post-md') as HTMLButtonElement).click();
+            expect((clickSpy.mock.contexts.at(-1) as HTMLAnchorElement | undefined)?.download).toBe('parity-post-abc123.csv');
+            const csv = (urlAny.createObjectURL as any).mock.calls.at(-1)?.[0] as Blob;
+            expect(csv.type).toBe('text/csv;charset=utf-8');
+            expect(await csv.text()).toContain('"post","abc123",,,"Parity Post"');
+
+            (document.getElementById('copy-post-comments-md') as HTMLButtonElement).click();
+            await Promise.resolve();
+            expect(writeText).toHaveBeenLastCalledWith(copied);
         } finally {
             clickSpy.mockRestore();
             urlAny.createObjectURL = originalCreateObjectURL;

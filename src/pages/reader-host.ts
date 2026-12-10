@@ -22,6 +22,7 @@ import type {
     GraphMergeResult,
     GraphPlaceholder,
 } from './comments-graph';
+import { buildStructuredExport } from './structured-export';
 import { buildCommentProjection } from './comments-projection';
 import { createCommentsRenderer } from './comments-renderer';
 import type { CommentsRenderer, RootRenderItem } from './comments-renderer';
@@ -928,15 +929,15 @@ function slugifyFilename(value: string): string {
     return slug || 'reddit-post';
 }
 
-function buildMarkdownFilename(post: RedditPostPayload, includeComments: boolean): string {
+function buildExportFilename(post: RedditPostPayload, includeComments: boolean, extension: 'md' | 'json' | 'csv' = 'md'): string {
     const stem = slugifyFilename(post.title || 'reddit-post').slice(0, 60);
-    const idPart = post.postId ? `-${post.postId}` : '';
+    const idPart = post.postId ? `-${slugifyFilename(post.postId).slice(0, 30)}` : '';
     const suffix = includeComments ? '-comments' : '';
-    return `${stem}${idPart}${suffix}.md`;
+    return `${stem}${idPart}${suffix}.${extension}`;
 }
 
-function downloadMarkdownFile(filename: string, text: string): void {
-    const blob = new Blob([text], { type: 'text/markdown;charset=utf-8' });
+function downloadExportFile(filename: string, text: string, mime: string): void {
+    const blob = new Blob([text], { type: mime });
     const objectUrl = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = objectUrl;
@@ -953,6 +954,7 @@ export function initActions() {
     const copyPostCommentsBtn = document.getElementById('copy-post-comments-md') as HTMLButtonElement | null;
     const downloadPostBtn = document.getElementById('download-post-md') as HTMLButtonElement | null;
     const downloadPostCommentsBtn = document.getElementById('download-post-comments-md') as HTMLButtonElement | null;
+    const downloadFormat = document.getElementById('download-format') as HTMLSelectElement | null;
     const openModeSelect = document.getElementById('open-mode') as HTMLSelectElement | null;
 
     // Drawer Logic
@@ -1096,39 +1098,66 @@ export function initActions() {
         }
     });
 
-    downloadPostBtn?.addEventListener('click', async () => {
-        if (!currentPost) return;
-        setBusy(downloadPostBtn, true);
-        try {
-            const markdown = buildPostMarkdown(currentPost);
-            const filename = buildMarkdownFilename(currentPost, false);
-            downloadMarkdownFile(filename, markdown);
-            showToast(`Downloaded ${filename}`, 'success');
-        } catch (e) {
-            console.warn('[Reader Host] Download failed', e);
-            showToast('Download failed.', 'error');
-        } finally {
-            setBusy(downloadPostBtn, false);
+    const resolveDownloadFormat = () => {
+        const selected = downloadFormat?.value;
+        return selected === 'json' || selected === 'csv' ? selected : 'md';
+    };
+    const updateDownloadLabels = () => {
+        const format = resolveDownloadFormat();
+        const label = format === 'md' ? 'Markdown' : format.toUpperCase();
+        if (downloadPostBtn) {
+            downloadPostBtn.title = `Download post as ${label}`;
+            downloadPostBtn.setAttribute('aria-label', downloadPostBtn.title);
         }
-    });
+        if (downloadPostCommentsBtn) {
+            downloadPostCommentsBtn.title = `Download post + comments as ${label}`;
+            downloadPostCommentsBtn.setAttribute('aria-label', `Download post and comments as ${label}`);
+        }
+    };
+    downloadFormat?.addEventListener('change', updateDownloadLabels);
+    updateDownloadLabels();
 
-    downloadPostCommentsBtn?.addEventListener('click', async () => {
-        if (!currentPost) return;
-        setBusy(downloadPostCommentsBtn, true);
-        try {
-            const limit = getCommentsLimit();
-            ensureCommentsProjection();
-            const markdown = buildPostAndCommentsMarkdown(currentPost, currentComments, limit);
-            const filename = buildMarkdownFilename(currentPost, true);
-            downloadMarkdownFile(filename, markdown);
-            showToast(`Downloaded ${filename}`, 'success');
-        } catch (e) {
-            console.warn('[Reader Host] Download failed', e);
-            showToast('Download failed.', 'error');
-        } finally {
-            setBusy(downloadPostCommentsBtn, false);
-        }
-    });
+    const bindDownload = (button: HTMLButtonElement | null, includeComments: boolean) => {
+        button?.addEventListener('click', () => {
+            if (!currentPost) return;
+            setBusy(button, true);
+            try {
+                const format = resolveDownloadFormat();
+                const filename = buildExportFilename(currentPost, includeComments, format);
+                if (includeComments) ensureCommentsProjection();
+                if (format === 'md') {
+                    const markdown = includeComments
+                        ? buildPostAndCommentsMarkdown(currentPost, currentComments, getCommentsLimit())
+                        : buildPostMarkdown(currentPost);
+                    downloadExportFile(filename, markdown, 'text/markdown;charset=utf-8');
+                } else {
+                    const requestedLimit = getCommentsLimit();
+                    const requestedSort = getCommentsSort();
+                    const { permalink } = currentPost;
+                    const result = buildStructuredExport(format, currentPost, includeComments ? {
+                        roots: currentComments,
+                        coverage: {
+                            requestedSort,
+                            requestedLimit,
+                            matchesCurrentSettings: !!permalink && loadedCommentsKey ===
+                                normalizeCommentsCacheKey(permalink, requestedSort, requestedLimit),
+                            moreKnown: graphHasResolvableMorePlaceholders(commentsGraph) || commentsGraph.hasMoreMarker,
+                            deepLoadTruncated: deepLoadState.truncated,
+                        },
+                    } : null);
+                    downloadExportFile(filename, result.text, result.mime);
+                }
+                showToast(`Downloaded ${filename}`, 'success');
+            } catch (e) {
+                console.warn('[Reader Host] Download failed', e);
+                showToast('Download failed.', 'error');
+            } finally {
+                setBusy(button, false);
+            }
+        });
+    };
+    bindDownload(downloadPostBtn, false);
+    bindDownload(downloadPostCommentsBtn, true);
 
     // Depth Slider Live Update
     const depthInput = document.getElementById('comments-depth') as HTMLInputElement;
@@ -3576,7 +3605,7 @@ export const __test__ = {
     },
     applyCommentsBulkAction,
     buildCommentSnippet,
-    buildMarkdownFilename,
+    buildExportFilename,
     buildPostAndCommentsMarkdown,
     filterCommentsBySearch,
     countMatchingComments,

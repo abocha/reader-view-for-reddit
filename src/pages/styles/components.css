@@ -96,6 +96,22 @@
     padding-top: 4px;
 }
 
+.download-format-row {
+    justify-content: flex-end;
+    font: var(--ui-font-size-sm) var(--ui-font-family);
+    color: var(--meta-color);
+}
+
+.download-format-row select {
+    min-height: 28px;
+    background: var(--bg-color);
+    color: var(--text-color);
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    padding: 3px 6px;
+    font: inherit;
+}
+
 /* Buttons */
 .btn {
     appearance: none;
