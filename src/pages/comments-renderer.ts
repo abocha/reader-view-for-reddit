@@ -21,8 +21,13 @@ export type RendererApplyResult = {
     removedKeys: string[];
 };
 
+type ApplyOptions = {
+    quiet?: boolean;
+    patchRoot?: (current: HTMLElement, replacement: HTMLElement) => HTMLElement | null;
+};
+
 export type CommentsRenderer<TNode, TSettings> = {
-    apply(items: Array<RootRenderItem<TNode, TSettings>>): RendererApplyResult;
+    apply(items: Array<RootRenderItem<TNode, TSettings>>, options?: ApplyOptions): RendererApplyResult;
     reset(items: Array<RootRenderItem<TNode, TSettings>>): RendererApplyResult;
     invalidate(): void;
     isMounted(): boolean;
@@ -74,8 +79,9 @@ export function createCommentsRenderer<TNode, TSettings>(
         };
     };
 
-    const apply = (items: Array<RootRenderItem<TNode, TSettings>>): RendererApplyResult => {
+    const apply = (items: Array<RootRenderItem<TNode, TSettings>>, options?: ApplyOptions): RendererApplyResult => {
         if (!mounted) return mountInitial(items);
+        const applyMotion = options?.quiet ? 'off' : motionMode;
 
         const changedRoots: HTMLElement[] = [];
         const insertedKeys: string[] = [];
@@ -108,7 +114,7 @@ export function createCommentsRenderer<TNode, TSettings>(
                 else listEl.appendChild(el);
 
                 recordsByKey.set(item.key, { el, signature: item.signature });
-                animateRootInsert(el, motionMode);
+                animateRootInsert(el, applyMotion);
                 changedRoots.push(el);
                 insertedKeys.push(item.key);
                 continue;
@@ -117,6 +123,16 @@ export function createCommentsRenderer<TNode, TSettings>(
             if (record.signature !== item.signature) {
                 const replacement = renderRoot(item.top, item.settings);
                 replacement.dataset.rootKey = item.key;
+
+                const patched = currentAtIndex === record.el
+                    ? options?.patchRoot?.(record.el, replacement)
+                    : null;
+                if (patched) {
+                    record.signature = item.signature;
+                    changedRoots.push(patched);
+                    replacedKeys.push(item.key);
+                    continue;
+                }
 
                 if (record.el.parentElement === listEl) {
                     listEl.replaceChild(replacement, record.el);
@@ -127,7 +143,7 @@ export function createCommentsRenderer<TNode, TSettings>(
                 }
 
                 recordsByKey.set(item.key, { el: replacement, signature: item.signature });
-                animateRootReplace(replacement, motionMode);
+                animateRootReplace(replacement, applyMotion);
                 changedRoots.push(replacement);
                 replacedKeys.push(item.key);
                 continue;
@@ -135,7 +151,7 @@ export function createCommentsRenderer<TNode, TSettings>(
 
             if (currentAtIndex !== record.el) {
                 listEl.insertBefore(record.el, currentAtIndex);
-                animateRootMove(record.el, motionMode);
+                animateRootMove(record.el, applyMotion);
                 movedKeys.push(item.key);
             }
         }

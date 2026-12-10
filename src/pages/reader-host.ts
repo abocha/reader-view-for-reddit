@@ -87,6 +87,7 @@ type VisibilityViewState = {
 };
 
 type RenderTreeSettings = {
+    quiet?: boolean;
     depthLimit: number;
     visibilityPlan: VisibilityPlan;
     searchActive?: boolean;
@@ -470,7 +471,7 @@ function restoreCommentFocus() {
     const toggle = listEl.querySelector<HTMLElement>(
         `.comment[data-comment-id="${CSS.escape(commentId)}"] .comment-toggle`
     );
-    toggle?.focus();
+    if (toggle && document.activeElement !== toggle) toggle.focus({ preventScroll: true });
 }
 
 function restoreCommentsScrollAnchor() {
@@ -2392,13 +2393,18 @@ async function loadMoreCommentsForScope(parentId: string | null): Promise<void> 
     restoreCommentsScrollAnchor();
 }
 
-function rerenderComments() {
+function rerenderComments(branchChange?: { id: string; toggle: HTMLButtonElement; patch: boolean }) {
     const listEl = document.getElementById('comments-list') as HTMLElement | null;
     const statusEl = document.getElementById('comments-status') as HTMLElement | null;
     if (!listEl) return;
 
     const renderSeq = ++commentsRenderSeq;
     captureCommentFocus();
+    const toggleRect = branchChange?.toggle.getBoundingClientRect();
+    const toggleTop = toggleRect && toggleRect.bottom > 0 && toggleRect.top < window.innerHeight
+        ? toggleRect.top
+        : null;
+    const branchSelector = branchChange ? `.comment[data-comment-id="${CSS.escape(branchChange.id)}"]` : null;
 
     const searchQuery = getCommentsSearchQuery();
     const searchActive = searchQuery.length > 0;
@@ -2457,6 +2463,7 @@ function rerenderComments() {
             settings: {
                 depthLimit: depth,
                 visibilityPlan,
+                quiet: Boolean(branchChange),
                 searchActive,
                 searchQuery: parsedSearchQuery,
                 searchHighlightTerms,
@@ -2493,7 +2500,18 @@ function rerenderComments() {
 
     let changedRoots: HTMLElement[];
     try {
-        const result = commentsRenderer.apply(rootRenderItems);
+        const result = commentsRenderer.apply(rootRenderItems, branchChange ? {
+            quiet: true,
+            patchRoot: branchChange.patch && branchSelector ? (current, replacement) => {
+                const oldBranches = current.querySelectorAll<HTMLElement>(branchSelector);
+                const newBranches = replacement.querySelectorAll<HTMLElement>(branchSelector);
+                if (oldBranches.length !== 1 || newBranches.length !== 1) return null;
+                const oldBranch = oldBranches[0]!;
+                const newBranch = newBranches[0]!;
+                oldBranch.replaceWith(newBranch);
+                return newBranch;
+            } : undefined,
+        } : undefined);
         changedRoots = result.changedRoots;
     } catch (err) {
         console.warn('[Reader Host] Incremental render failed; falling back to reset', err);
@@ -2504,6 +2522,15 @@ function rerenderComments() {
     const finalize = (targets: HTMLElement[]) => {
         if (renderSeq !== commentsRenderSeq) return;
         restoreCommentFocus();
+        if (branchSelector && toggleTop !== null) {
+            const toggle = listEl.querySelector<HTMLElement>(`${branchSelector} > .comment-meta > .comment-toggle`);
+            if (toggle) {
+                const delta = toggle.getBoundingClientRect().top - toggleTop;
+                if (Number.isFinite(delta) && Math.abs(delta) >= 1) {
+                    window.scrollBy({ top: delta, left: 0, behavior: 'instant' });
+                }
+            }
+        }
         if (targets.length === 0) return;
         for (const el of targets) scheduleEnhance(el);
     };
@@ -2562,17 +2589,17 @@ export function renderCommentTree(
         e.preventDefault();
         if (options?.forceCollapsed && options?.lowScore) {
             expandedLowScoreById.add(comment.id);
-            rerenderComments();
+            rerenderComments({ id: comment.id, toggle, patch: false });
             return;
         }
         if (isAutoModerator && autoCollapsed) {
             autoModeratorExpandedById.add(comment.id);
-            rerenderComments();
+            rerenderComments({ id: comment.id, toggle, patch: !searchActive });
             return;
         }
         if (collapsedById.has(comment.id)) collapsedById.delete(comment.id);
         else collapsedById.add(comment.id);
-        rerenderComments();
+        rerenderComments({ id: comment.id, toggle, patch: !searchActive });
     });
 
     const metaText = document.createElement('div');
@@ -2604,7 +2631,7 @@ export function renderCommentTree(
 
     if (isCollapsed) {
         const collapsed = document.createElement('div');
-        collapsed.className = 'comment-collapsed comment-fragment-enter';
+        collapsed.className = settings.quiet ? 'comment-collapsed' : 'comment-collapsed comment-fragment-enter';
         collapsed.textContent = buildCommentSnippet(comment);
         wrapper.appendChild(collapsed);
         if (options?.lowScore) {
@@ -2626,7 +2653,7 @@ export function renderCommentTree(
     }
 
     const body = document.createElement('div');
-    body.className = 'comment-body comment-fragment-enter';
+    body.className = settings.quiet ? 'comment-body' : 'comment-body comment-fragment-enter';
     body.id = bodyId;
     body.appendChild(sanitizeHtmlToFragment(comment.bodyHtml));
     if (searchActive) {
@@ -3491,6 +3518,11 @@ function showToast(message: string, tone: 'info' | 'success' | 'error' = 'info')
 }
 
 export const __test__ = {
+    renderCommentsFixture(comments: CommentNode[]) {
+        currentComments = comments;
+        commentsRenderer = null;
+        rerenderComments();
+    },
     applyCommentsBulkAction,
     buildCommentSnippet,
     buildMarkdownFilename,
