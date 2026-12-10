@@ -1,9 +1,6 @@
 import browser from 'webextension-polyfill';
 
-export type PendingTokenEntry = {
-    token: string;
-    createdAt: number;
-};
+export type PendingTokenEntry = { createdAt: number } & ({ token: string } | { error: string });
 
 type StorageSessionLike = {
     get: (key: string | string[] | Record<string, unknown> | null) => Promise<Record<string, unknown>>;
@@ -57,8 +54,9 @@ export function createPendingTokenCleaner(
                 }
 
                 const token = (value as any).token;
+                const error = (value as any).error;
                 const createdAt = Number((value as any).createdAt);
-                if (typeof token !== 'string' || !token || !Number.isFinite(createdAt)) {
+                if ((!(typeof token === 'string' && token) && typeof error !== 'string') || !Number.isFinite(createdAt)) {
                     remove.push(key);
                     continue;
                 }

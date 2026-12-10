@@ -11,6 +11,7 @@ const browserMock = {
     },
     tabs: {
         create: vi.fn(),
+        get: vi.fn().mockResolvedValue({ status: 'complete' }),
         update: vi.fn(),
         query: vi.fn(),
         remove: vi.fn(),

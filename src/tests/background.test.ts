@@ -1,7 +1,8 @@
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import browser from 'webextension-polyfill';
-import { processTab, getOpenMode, openHostPage, openHostPagePending } from '../background/index';
+import type { Tabs } from 'webextension-polyfill';
+import { processTab, getOpenMode, openHostPage, openHostPagePending, openReaderViewForUrl } from '../background/index';
 
 // Mock the extraction import if necessary, but processTab only calls keys.
 // However, processTab imports extractRedditPost. We need to spy on executeScript return value.
@@ -128,8 +129,13 @@ describe('Background Script', () => {
             (browser.runtime.getURL as any).mockReturnValue('host.html');
             (browser.storage.sync.get as any).mockResolvedValue({ openMode: 'new-tab' });
 
+            vi.mocked(browser.runtime.sendMessage).mockRejectedValueOnce(new Error('Host not listening yet'));
             await processTab(tab);
 
+            const message = vi.mocked(browser.runtime.sendMessage).mock.calls[0]?.[0] as { traceId: string };
+            expect(browser.storage.session.set).toHaveBeenCalledWith({
+                [`pending_token:${message.traceId}`]: { error: 'Not a post', createdAt: expect.any(Number) },
+            });
             expect(browser.tabs.create).toHaveBeenCalledOnce();
             expect(browser.runtime.sendMessage).toHaveBeenCalledWith(expect.objectContaining({
                 type: 'HOST_PAYLOAD_ERROR',
@@ -151,20 +157,33 @@ describe('Background Script', () => {
             expect(browser.tabs.update).not.toHaveBeenCalled();
         });
 
-        it('should wait for a pending host tab to load before extraction can continue', async () => {
-            let onUpdated: ((tabId: number, changeInfo: { status?: string }) => void) | undefined;
-            (browser.runtime.getURL as any).mockReturnValue('host.html');
-            (browser.tabs.create as any).mockResolvedValue({ id: 104 });
-            (browser.tabs.onUpdated.addListener as any).mockImplementation((listener: typeof onUpdated) => {
-                onUpdated = listener;
-            });
+        it('extracts from a fallback tab that completed before the listener was installed', async () => {
+            vi.mocked(browser.tabs.create)
+                .mockResolvedValueOnce({ id: 201 } as Tabs.Tab)
+                .mockResolvedValueOnce({ id: 202 } as Tabs.Tab);
+            vi.mocked(browser.tabs.get).mockResolvedValueOnce({ id: 202, status: 'complete' } as Tabs.Tab);
+            vi.mocked(fetch).mockRejectedValueOnce(new Error('JSON unavailable'));
+            vi.mocked(browser.scripting.executeScript).mockResolvedValueOnce([
+                { frameId: 0, result: { ok: true, payload: { title: 'Fallback' } } },
+            ]);
 
-            const opening = openHostPagePending('trace-1', 'https://reddit.com/r/test');
-            await vi.waitFor(() => expect(browser.tabs.onUpdated.addListener).toHaveBeenCalledOnce());
-            onUpdated?.(104, { status: 'complete' });
-            await opening;
+            await openReaderViewForUrl('https://www.reddit.com/r/test/comments/fallback1/test/');
 
+            expect(browser.tabs.get).toHaveBeenCalledWith(202);
+            expect(browser.tabs.onUpdated.addListener).toHaveBeenCalledOnce();
             expect(browser.tabs.onUpdated.removeListener).toHaveBeenCalledOnce();
+            expect(browser.scripting.executeScript).toHaveBeenCalledWith(expect.objectContaining({ target: { tabId: 202 } }));
+            expect(browser.tabs.remove).toHaveBeenCalledWith(202);
+        });
+
+        it('opens the pending shell without waiting for a tab status event', async () => {
+            vi.mocked(browser.runtime.getURL).mockReturnValue('host.html');
+            vi.mocked(browser.tabs.create).mockResolvedValue({ id: 104, status: 'loading' } as Tabs.Tab);
+
+            await openHostPagePending('trace-1', 'https://reddit.com/r/test');
+
+            expect(browser.tabs.create).toHaveBeenCalledOnce();
+            expect(browser.tabs.onUpdated.addListener).not.toHaveBeenCalled();
         });
     });
 });

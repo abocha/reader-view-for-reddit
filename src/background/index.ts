@@ -61,11 +61,7 @@ export async function processTab(tab: Tabs.Tab) {
     let pendingTraceId: string | null = null;
     const reportFailure = async (error: string): Promise<void> => {
         if (pendingTraceId) {
-            try {
-                await browser.runtime.sendMessage({ type: 'HOST_PAYLOAD_ERROR', traceId: pendingTraceId, error });
-            } catch {
-                // The pending host may have been closed before extraction finished.
-            }
+            await reportPendingError(pendingTraceId, error);
             return;
         }
         await openErrorHost(tab, error);
@@ -191,8 +187,7 @@ export async function openHostPagePending(traceId: string, sourceUrl?: string) {
     const hostUrl =
         browser.runtime.getURL('pages/reader-host.html') +
         `#pending=1&trace=${encodeURIComponent(traceId)}${sourceUrl ? `&sourceUrl=${encodeURIComponent(sourceUrl)}` : ''}`;
-    const hostTab = await browser.tabs.create({ url: hostUrl, active: true });
-    if (hostTab?.id) await waitForTabLoad(hostTab.id);
+    await browser.tabs.create({ url: hostUrl, active: true });
 }
 
 async function waitForTabLoad(tabId: number, timeoutMs = 10000): Promise<void> {
@@ -200,20 +195,23 @@ async function waitForTabLoad(tabId: number, timeoutMs = 10000): Promise<void> {
     if (!onUpdated?.addListener) return;
 
     await new Promise<void>((resolve) => {
-        const listener = (updatedId: number, changeInfo: { status?: string }) => {
-            if (updatedId !== tabId) return;
-            if (changeInfo.status !== 'complete') return;
+        let finished = false;
+        const finish = () => {
+            if (finished) return;
+            finished = true;
             onUpdated.removeListener(listener);
             globalThis.clearTimeout(timer);
             resolve();
         };
+        const listener = (updatedId: number, changeInfo: { status?: string }) => {
+            if (updatedId === tabId && changeInfo.status === 'complete') finish();
+        };
 
-        const timer = globalThis.setTimeout(() => {
-            onUpdated.removeListener(listener);
-            resolve();
-        }, timeoutMs);
-
+        const timer = globalThis.setTimeout(finish, timeoutMs);
         onUpdated.addListener(listener);
+        void browser.tabs.get(tabId).then((tab) => {
+            if (tab?.status === 'complete') finish();
+        }, finish);
     });
 }
 
@@ -239,6 +237,22 @@ async function extractPayloadViaTempTab(url: string): Promise<RedditPostPayload>
         } catch {
             // ignore cleanup failures
         }
+    }
+}
+
+async function reportPendingError(traceId: string, error: string): Promise<void> {
+    // The host can start listening after extraction finishes.
+    const entry: PendingTokenEntry = { error, createdAt: Date.now() };
+    try {
+        await browser.storage.session.set({ [`pending_token:${traceId}`]: entry });
+        void cleanupPendingTokens();
+    } catch {
+        // The runtime notification can still reach an already-open host.
+    }
+    try {
+        await browser.runtime.sendMessage({ type: 'HOST_PAYLOAD_ERROR', traceId, error });
+    } catch {
+        // The pending host may not have started listening, or may have closed.
     }
 }
 
@@ -291,7 +305,7 @@ export async function openReaderViewForUrl(url: string) {
     } catch (err: any) {
         events.push(perf.event('openUrl:error', { error: err?.message || String(err) }));
         void recordPerf({ traceId, scope: 'background', events, meta: { ok: false, openMode: 'new-tab' } });
-        await browser.runtime.sendMessage({ type: 'HOST_PAYLOAD_ERROR', traceId, error: err?.message || String(err) }).catch(() => undefined);
+        await reportPendingError(traceId, err?.message || String(err));
     }
 }
 
@@ -411,7 +425,7 @@ async function handleHostPayloadRequest(traceId: string, url: string): Promise<v
     } catch (err: any) {
         events.push(perf.event('host_request:error', { error: err?.message || String(err) }));
         void recordPerf({ traceId, scope: 'background', events, meta: { ok: false, source: 'host_request' } });
-        await browser.runtime.sendMessage({ type: 'HOST_PAYLOAD_ERROR', traceId, error: err?.message || String(err) }).catch(() => undefined);
+        await reportPendingError(traceId, err?.message || String(err));
     }
 }
 

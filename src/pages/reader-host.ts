@@ -629,7 +629,12 @@ async function waitForPendingPayload(expectedTraceId: string, hostEvents: Return
     const tryStorage = async () => {
         try {
             const data = await browser.storage.session.get(pendingKey);
-            const token = extractPendingToken(data?.[pendingKey]);
+            const entry = data?.[pendingKey];
+            if (entry && typeof entry === 'object' && 'error' in entry && typeof entry.error === 'string') {
+                await resolveError('error', entry.error || 'Failed to load article.');
+                return;
+            }
+            const token = extractPendingToken(entry);
             if (!token) return;
             await resolveWithToken(token, 'storage');
         } catch {
