@@ -109,6 +109,8 @@ const autoModeratorExpandedById = new Set<string>();
 let traceId: string | null = null;
 let commentsAbort: AbortController | null = null;
 let commentsLoadSeq = 0;
+let loadedCommentsKey: string | null = null;
+let commentsLoadInterrupted = false;
 let isBenchmark = false;
 let benchmarkLimitOverride: number | null = null;
 let benchmarkSortOverride: string | null = null;
@@ -144,6 +146,7 @@ function syncCommentsStateFromGraph(updateProjection = true): void {
 }
 
 function resetCommentsGraphState(): void {
+    loadedCommentsKey = null;
     commentsGraph = createEmptyCommentGraphState();
     syncCommentsStateFromGraph(true);
 }
@@ -1301,14 +1304,29 @@ export function initCommentsUI() {
         persistCommentsPreference('visible', String(commentsVisible));
         setCommentsVisibility(commentsVisible);
         if (!commentsVisible) {
+            commentsLoadInterrupted = commentsAbort !== null;
             commentsAbort?.abort();
             commentsAbort = null;
             commentsLoadSeq += 1;
             commentsDeepLoadSeq += 1;
             activeDeepLoadParentId = null;
+            if (limitEl) limitEl.disabled = false;
+            if (sortEl) sortEl.disabled = false;
             return;
         }
-        if (currentComments.length === 0) void loadComments({ reason: 'init' });
+        const currentKey = currentPost?.permalink
+            ? normalizeCommentsCacheKey(currentPost.permalink, getCommentsSort(), getCommentsLimit())
+            : null;
+        if (!currentKey || loadedCommentsKey !== currentKey || commentsLoadInterrupted) {
+            void loadComments({ reason: 'init', preserveExisting: currentComments.length > 0 });
+            return;
+        }
+        const statusEl = document.getElementById('comments-status');
+        if (statusEl?.querySelector('.status--loading')) {
+            setCommentsStatus(statusEl, 'success', formatCommentsLoadedMessage(countLoadedComments(currentComments)));
+            updateCommentsFooter({ hasMore: currentCommentsHasMore, limit: getCommentsLimit(), permalink: currentPost?.permalink });
+            rerenderComments();
+        }
     });
 
     const onFetchConfigChange = () => {
@@ -1438,6 +1456,7 @@ export function renderArticle(post: RedditPostPayload) {
     if (!articleEl) return;
 
     currentPost = post;
+    commentsLoadInterrupted = false;
     resetCommentsGraphState();
     commentsAbort?.abort();
     commentsAbort = null;
@@ -1850,6 +1869,7 @@ async function loadComments(options: LoadCommentsOptions = {}) {
     const limit = getCommentsLimit();
     const sort = getCommentsSort();
 
+    commentsLoadInterrupted = false;
     const requestSeq = ++commentsLoadSeq;
     commentsAbort?.abort();
     const abortController = new AbortController();
@@ -1907,6 +1927,7 @@ async function loadComments(options: LoadCommentsOptions = {}) {
                     activeDeepLoadParentId = null;
                     refreshCommentsHasMore();
 
+                    loadedCommentsKey = cacheKey;
                     setCommentsStatus(
                         statusEl,
                         'success',
@@ -1927,14 +1948,17 @@ async function loadComments(options: LoadCommentsOptions = {}) {
             events.push(cacheSpan.end({ hit: false, error: true }));
         }
 
+        if (requestSeq !== commentsLoadSeq || !commentsVisible) return;
         const url = buildCommentsJsonUrl(currentPost.permalink, { limit, sort });
         const fetchSpan = perf.span('comments:fetch', { url: url.toString(), limit, sort });
         const response = await fetch(url.toString(), { credentials: 'include', signal: abortController.signal });
         events.push(fetchSpan.startEvent, fetchSpan.end({ ok: response.ok, status: response.status }));
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
 
+        if (requestSeq !== commentsLoadSeq || !commentsVisible) return;
         const parseSpan = perf.span('comments:parse');
         const data = await response.json();
+        if (requestSeq !== commentsLoadSeq || !commentsVisible) return;
         const totalCount = typeof data?.[0]?.data?.children?.[0]?.data?.num_comments === 'number'
             ? (data[0].data.children[0].data.num_comments as number)
             : undefined;
@@ -1947,7 +1971,6 @@ async function loadComments(options: LoadCommentsOptions = {}) {
             rootMoreChildren: parsed.rootMoreChildrenIds.length,
             totalCount
         }));
-        if (requestSeq !== commentsLoadSeq || !commentsVisible) return;
         rebuildCommentsGraphFromRoots(parsed.comments, {
             hasMoreMarker: parsed.hasMore,
             rootMoreChildrenIds: parsed.rootMoreChildrenIds,
@@ -1960,6 +1983,7 @@ async function loadComments(options: LoadCommentsOptions = {}) {
         activeDeepLoadParentId = null;
         refreshCommentsHasMore();
 
+        loadedCommentsKey = cacheKey;
         setCommentsStatus(
             statusEl,
             'success',

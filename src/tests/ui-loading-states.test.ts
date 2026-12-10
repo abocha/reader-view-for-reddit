@@ -135,6 +135,62 @@ describe('Loading states', () => {
         expect(globalThis.fetch).toHaveBeenCalledTimes(2);
     });
 
+    it('restarts an interrupted sort when showing comments, but keeps a successful empty result', async () => {
+        const { renderArticle, initCommentsUI } = await import('../pages/reader-host');
+        const { default: browser } = await import('webextension-polyfill');
+        vi.mocked(browser.runtime.sendMessage).mockImplementation(async () => ({ hit: false }));
+        const interrupted = deferred<Response>();
+        const listing = (...ids: string[]) => ({
+            ok: true,
+            json: async () => [null, { data: { children: ids.map(id => ({
+                kind: 't1', data: { id, author: 'tester', body: id, body_html: '<p>test</p>', score: 5 },
+            })) } }],
+        });
+        const fetchMock = vi.fn()
+            .mockResolvedValueOnce(listing('initial'))
+            .mockReturnValueOnce(interrupted.promise)
+            .mockResolvedValueOnce(listing());
+        vi.stubGlobal('fetch', fetchMock);
+        try {
+            renderArticle({
+                title: 'Post', author: 'me', subreddit: 'r/test', bodyHtml: '', bodyMarkdown: '',
+                url: 'https://www.reddit.com/r/test/comments/123/post/', isFallback: false,
+                permalink: '/r/test/comments/123/post/',
+            });
+            const toggle = document.querySelector<HTMLInputElement>('#toggle-comments-switch')!;
+            const sort = document.querySelector<HTMLSelectElement>('#comments-sort')!;
+            const setVisible = (visible: boolean) => {
+                toggle.checked = visible;
+                toggle.dispatchEvent(new Event('change'));
+            };
+            initCommentsUI();
+            await vi.waitFor(() => expect(document.querySelector('[data-comment-id="initial"]')).not.toBeNull());
+            sort.value = 'top';
+            sort.dispatchEvent(new Event('change'));
+            await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+            expect(sort.disabled).toBe(true);
+            setVisible(false);
+            expect(sort.disabled).toBe(false);
+            expect(fetchMock.mock.calls[1]?.[1]?.signal.aborted).toBe(true);
+            setVisible(true);
+            await vi.waitFor(() => expect(sort.disabled).toBe(false));
+            expect(fetchMock).toHaveBeenCalledTimes(3);
+            expect(new URL(fetchMock.mock.calls[2]![0]).searchParams.get('sort')).toBe('top');
+            const status = document.getElementById('comments-status')!;
+            expect(status.textContent).toContain('Showing 0');
+            interrupted.resolve(listing('stale') as Response);
+            await Promise.resolve();
+            expect(document.querySelector('[data-comment-id="stale"]')).toBeNull();
+
+            setVisible(false);
+            setVisible(true);
+            expect(fetchMock).toHaveBeenCalledTimes(3);
+            expect(sort.disabled).toBe(false);
+        } finally {
+            vi.unstubAllGlobals();
+        }
+    });
+
     it('should keep existing comments when load-more fails', async () => {
         const { renderArticle, initCommentsUI } = await import('../pages/reader-host');
 
