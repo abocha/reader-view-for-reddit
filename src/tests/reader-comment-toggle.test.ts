@@ -46,4 +46,3 @@ describe('comment branch toggle stability', () => {
         }
     });
 });
-

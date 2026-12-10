@@ -185,6 +185,27 @@ describe('Background Script', () => {
             expect(browser.tabs.update).toHaveBeenCalledWith(601, expect.objectContaining({ url: expect.stringContaining('#token=') }));
         });
 
+        it('does not serve a toolbar DOM fallback to a later URL-only reader', async () => {
+            const url = 'https://www.reddit.com/r/test/comments/container123/test/';
+            vi.mocked(browser.storage.sync.get).mockResolvedValueOnce({ openMode: 'same-tab' });
+            vi.mocked(fetch)
+                .mockRejectedValueOnce(new Error('JSON unavailable'))
+                .mockResolvedValueOnce({
+                    ok: true, status: 200,
+                    text: async () => JSON.stringify({
+                        data: { children: [{ data: { id: 'container123', title: 'Background post', permalink: '/r/test/comments/container123/test/' } }] },
+                    }),
+                } as Response);
+            vi.mocked(browser.scripting.executeScript).mockResolvedValueOnce([
+                { frameId: 0, result: { ok: true, payload: { title: 'Tab content' } } },
+            ]);
+            await processTab({ id: 602, url } as Tabs.Tab);
+            await openReaderViewForUrl(url);
+
+            expect(fetch).toHaveBeenCalledTimes(2);
+            expect(browser.scripting.executeScript).toHaveBeenCalledOnce();
+        });
+
         it('extracts from a fallback tab that completed before the listener was installed', async () => {
             vi.mocked(browser.tabs.create)
                 .mockResolvedValueOnce({ id: 201 } as Tabs.Tab)

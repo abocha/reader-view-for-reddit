@@ -127,8 +127,8 @@ export async function processTab(tab: Tabs.Tab) {
                         return;
                     }
                     payload = result.payload;
+                    // DOM extraction can reflect a different Firefox container; only cache background JSON.
                     extractMethod = 'executeScript';
-                    if (cacheKey) setCachedPayload(cacheKey, payload);
                 } catch (fallbackErr: any) {
                     events.push(perf.event('processTab:error', { stage: 'extract', error: fallbackErr?.message || String(fallbackErr) }));
                     events.push(extractOverall.end({ ok: false, method: 'executeScript' }));
@@ -275,7 +275,6 @@ async function extractPayloadWithFallback(
         events.push(execSpan.startEvent);
         const payload = await extractPayloadViaTempTab(url);
         events.push(execSpan.end({ ok: true }));
-        if (key) setCachedPayload(key, payload);
         return { payload, method: 'executeScript' };
     }
 }
