@@ -311,9 +311,10 @@ describe('Loading states', () => {
         const { renderArticle, initCommentsUI } = await import('../pages/reader-host');
         const { default: browser } = await import('webextension-polyfill') as any;
 
+        const cacheWrite = deferred<{ ok: boolean }>();
         (browser.runtime.sendMessage as any).mockImplementation(async (msg: any) => {
             if (msg?.type === 'COMMENTS_CACHE_GET') return { hit: false };
-            if (msg?.type === 'COMMENTS_CACHE_SET') return { ok: true };
+            if (msg?.type === 'COMMENTS_CACHE_SET') return cacheWrite.promise;
             return undefined;
         });
 
@@ -369,6 +370,9 @@ describe('Loading states', () => {
         expect(cacheSetCall.value.hasMore).toBe(false);
         expect(cacheSetCall.value.hasMoreMarker).toBe(false);
         expect(cacheSetCall.value.rootMoreChildrenIds).toEqual([]);
+        expect(document.querySelector('[data-comment-id="c1"]')).not.toBeNull();
+        expect((document.getElementById('comments-sort') as HTMLSelectElement).disabled).toBe(false);
+        cacheWrite.resolve({ ok: true });
     });
 
     it('should resolve branch placeholders via "Load more ... from Reddit"', async () => {

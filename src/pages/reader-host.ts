@@ -1989,34 +1989,24 @@ async function loadComments(options: LoadCommentsOptions = {}) {
             'success',
             formatCommentsLoadedMessage(parsed.loadedCount, totalCount),
         );
-        const cacheSetSpan = perf.span('comments:cache_set', { key: cacheKey });
-        events.push(cacheSetSpan.startEvent);
-        try {
-            const res = await browser.runtime.sendMessage({
-                type: 'COMMENTS_CACHE_SET',
-                key: cacheKey,
-                value: {
-                    comments: currentComments,
-                    loadedCount: parsed.loadedCount,
-                    hasMore: currentHasMoreMarker,
-                    hasMoreMarker: currentHasMoreMarker,
-                    rootMoreChildrenIds: currentRootMoreChildrenIds,
-                    totalCount
-                },
-            });
-            if (res && typeof res === 'object') {
-                events.push(cacheSetSpan.end(res as any));
-            } else {
-                events.push(cacheSetSpan.end({ ok: false, reason: 'no_response' }));
-            }
-        } catch {
-            events.push(cacheSetSpan.end({ ok: false, reason: 'send_failed' }));
-        }
         updateCommentsFooter({ hasMore: currentCommentsHasMore, limit, loading: false, permalink: currentPost?.permalink });
         const renderSpan = perf.span('comments:render');
         rerenderComments();
         events.push(renderSpan.startEvent, renderSpan.end());
         restoreCommentsScrollAnchor();
+
+        // Cache writes are best-effort; don't wait for background serialization to finish.
+        const cacheValue = {
+            comments: currentComments,
+            loadedCount: parsed.loadedCount,
+            hasMore: currentHasMoreMarker,
+            hasMoreMarker: currentHasMoreMarker,
+            rootMoreChildrenIds: currentRootMoreChildrenIds,
+            totalCount,
+        };
+        void Promise.resolve().then(() => browser.runtime.sendMessage({
+            type: 'COMMENTS_CACHE_SET', key: cacheKey, value: cacheValue,
+        })).catch(() => undefined);
     } catch (err) {
         if ((err as any)?.name === 'AbortError') {
             aborted = true;
